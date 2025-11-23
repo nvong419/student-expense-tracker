@@ -20,7 +20,18 @@ export default function ExpenseScreen() {
   const [amount, setAmount] = useState('');     // string input for amount
   const [category, setCategory] = useState(''); // string input for category
   const [note, setNote] = useState('');         // string input for note
+  const [filter, setFilter] = useState('all');  // expense filter state
 
+  // Format date time
+  const formatDate = (dateString) => {
+    const date = new Date(dateString);
+    return date.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+    });
+  };
+  
   // Calls a SELECT query to load all expenses from the database
   const loadExpenses = async () => {        //Update to add filter to swap DESC/ASC
     const rows = await db.getAllAsync(
@@ -49,7 +60,7 @@ export default function ExpenseScreen() {
 
     // Call an INSERT query to add the new expense
     await db.runAsync(
-      'INSERT INTO expenses (amount, category, note) VALUES (?, ?, ?);',
+      'INSERT INTO expenses (amount, category, note, date) VALUES (?, ?, ?, datetime("now", "localtime"));',
       [amountNumber, trimmedCategory, trimmedNote || null]
     );
 
@@ -59,42 +70,91 @@ export default function ExpenseScreen() {
     setNote('');
 
     // Call another function to reload the expenses list
-    loadExpenses();
+    await loadExpensesForRange(filter);
+    await loadTotal(filter);
   };
 
     // Call a DELETE query to remove an expense by its ID
   const deleteExpense = async (id) => {
     await db.runAsync('DELETE FROM expenses WHERE id = ?;', [id]);
-    loadExpenses();
+
+    await loadExpensesForRange(filter);
   };
 
   // Renders a single expense item in the FlatList
   const renderExpense = ({ item }) => (
     <View style={styles.expenseRow}>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.expenseAmount}>${Number(item.amount).toFixed(2)}</Text>
-        <Text style={styles.expenseCategory}>{item.category}</Text>
-        {item.note ? <Text style={styles.expenseNote}>{item.note}</Text> : null}
-      </View>
+    <View style={{ flex: 1 }}>
+      <Text style={styles.expenseAmount}>
+        ${Number(item.amount).toFixed(2)}
+      </Text>
 
-      <TouchableOpacity onPress={() => deleteExpense(item.id)}>
-        <Text style={styles.delete}>✕</Text>
-      </TouchableOpacity>
+      <Text style={styles.expenseCategory}>{item.category}</Text>
+
+      {item.note ? (
+        <Text style={styles.expenseNote}>{item.note}</Text>
+      ) : null}
+
+      {item.date ? (
+        <Text style={styles.expenseDate}>{formatDate(item.date)}</Text>
+      ) : null}
     </View>
+
+    <TouchableOpacity onPress={() => deleteExpense(item.id)}>
+      <Text style={styles.delete}>✕</Text>
+    </TouchableOpacity>
+  </View>
   );
+
+  // function to filter by week or month
+  const loadExpensesForRange = async (range) => {
+    let query = '';
+
+    if (range === 'month') {
+        query = `
+        SELECT * FROM expenses
+        WHERE strftime('%Y-%m', date) = strftime('%Y-%m', 'now')
+        ORDER BY id DESC;
+        `;
+    } else if (range === 'week') {
+        query = `
+        SELECT * FROM expenses
+        WHERE strftime('%W', date) = strftime('%W', 'now')
+            AND strftime('%Y', date) = strftime('%Y', 'now')
+        ORDER BY id DESC;
+        `;
+    } else {
+        query = 'SELECT * FROM expenses ORDER BY id DESC;';
+  }
+
+  const rows = await db.getAllAsync(query);
+
+  setExpenses(rows);
+};
+
+  // function to show total spending in the current view
+  const overallTotal = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalsByCategory = expenses.reduce((acc, item) => {
+    if (!acc[item.category]) acc[item.category] = 0;
+    acc[item.category] += item.amount;
+    return acc;
+  }, {});
 
   useEffect(() => {
     async function setup() {
+      await db.execAsync("DROP TABLE IF EXISTS expenses;");
+
       await db.execAsync(`
-        CREATE TABLE IF NOT EXISTS expenses (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          amount REAL NOT NULL,
-          category TEXT NOT NULL,
-          note TEXT
+        CREATE TABLE expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            amount REAL NOT NULL,
+            category TEXT NOT NULL,
+            note TEXT,
+            date TEXT DEFAULT (datetime('now', 'localtime'))
         );
       `);
 
-      await loadExpenses();
+      await loadExpensesForRange(filter);
     }
 
     setup();
@@ -130,6 +190,38 @@ export default function ExpenseScreen() {
         <Button title="Add Expense" onPress={addExpense} />
       </View>
 
+      <View style={styles.filterRow}>
+        <TouchableOpacity
+            style={[styles.filterButton, filter === 'all' && styles.filterActive]}
+            onPress={() => {
+            setFilter('all');
+            loadExpensesForRange('all');
+            }}
+        >
+            <Text style={styles.filterText}>All</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+            style={[styles.filterButton, filter === 'week' && styles.filterActive]}
+            onPress={() => {
+            setFilter('week');
+            loadExpensesForRange('week');
+            }}
+        >
+            <Text style={styles.filterText}>Week</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+            style={[styles.filterButton, filter === 'month' && styles.filterActive]}
+            onPress={() => {
+            setFilter('month');
+            loadExpensesForRange('month');
+            }}
+        >
+            <Text style={styles.filterText}>Month</Text>
+        </TouchableOpacity>
+      </View>
+
       <FlatList
         data={expenses}
         keyExtractor={(item) => item.id.toString()}
@@ -138,6 +230,24 @@ export default function ExpenseScreen() {
           <Text style={styles.empty}>No expenses yet.</Text>
         }
       />
+
+      <View style={styles.totalsContainer}>
+        <Text style={styles.totalsHeading}>
+            Total Spending ({filter === "all" ? "All" : filter === "week" ? "This Week" : "This Month"}):
+        </Text>
+
+        <Text style={styles.totalsAmount}>
+            ${overallTotal.toFixed(2)}
+        </Text>
+
+        <Text style={styles.totalsHeading}>By Category:</Text>
+
+        {Object.entries(totalsByCategory).map(([category, amount]) => (
+            <Text key={category} style={styles.categoryTotal}>
+            • {category}: ${amount.toFixed(2)}
+            </Text>
+        ))}
+      </View>
 
       <Text style={styles.footer}>
         Enter your expenses and they’ll be saved locally with SQLite.
@@ -193,10 +303,83 @@ const styles = StyleSheet.create({
     fontSize: 20,
     marginLeft: 12,
   },
+  filterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+    backgroundColor: '#1f2937',
+    padding: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#374151',
+    },
+    filterButton: {
+    flex: 1,
+    paddingVertical: 10,
+    marginHorizontal: 4,
+    backgroundColor: '#111827',
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#1f2937',
+    opacity: 0.8,
+    },
+
+    filterActive: {
+    backgroundColor: '#fbbf24',
+    borderColor: '#fbbf24',
+    opacity: 1,
+    },
+
+    filterText: {
+    color: '#e5e7eb',
+    fontWeight: '600',
+    fontSize: 14,
+    },
+
+    filterTextActive: {
+    color: '#111827',
+    fontWeight: '700',
+  },
   empty: {
     color: '#9ca3af',
     marginTop: 24,
     textAlign: 'center',
+  },
+  expenseDate: {
+    fontSize: 11,
+    color: '#6b7280',  // subtle gray
+    marginTop: 2,
+  },
+  totalsContainer: {
+    marginTop: 16,
+    padding: 14,
+    backgroundColor: '#1f2937',     // slate-800
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#374151',         // subtle border
+  },
+
+  totalsHeading: {
+    color: '#e5e7eb',                // gray-200
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+
+  totalsAmount: {
+    color: '#fbbf24',                // amber-400
+    fontSize: 22,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+
+  categoryTotal: {
+    color: '#9ca3af',                // gray-400
+    fontSize: 14,
+    paddingVertical: 2,
+    marginLeft: 4,
   },
   footer: {
     textAlign: 'center',
