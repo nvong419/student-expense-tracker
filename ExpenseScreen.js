@@ -22,6 +22,13 @@ export default function ExpenseScreen() {
   const [note, setNote] = useState('');         // string input for note
   const [filter, setFilter] = useState('all');  // expense filter state
 
+  // Editing state
+    const [editModalVisible, setEditModalVisible] = useState(false);
+    const [editingItem, setEditingItem] = useState(null);
+    const [editAmount, setEditAmount] = useState('');
+    const [editCategory, setEditCategory] = useState('');
+    const [editNote, setEditNote] = useState('');
+
   // Format date time
   const formatDate = (dateString) => {
     const date = new Date(dateString);
@@ -81,29 +88,48 @@ export default function ExpenseScreen() {
     await loadExpensesForRange(filter);
   };
 
+  const updateExpense = async () => {
+    const newAmount = parseFloat(editAmount);
+
+    if (isNaN(newAmount) || newAmount <= 0) return;
+    if (!editCategory.trim()) return;
+
+    await db.runAsync(
+        `UPDATE expenses
+        SET amount = ?, category = ?, note = ?
+        WHERE id = ?;`,
+        [newAmount, editCategory.trim(), editNote.trim() || null, editingItem.id]
+  );
+
+  setEditModalVisible(false);
+  setEditingItem(null);
+
+  await loadExpensesForRange(filter);
+};
+
   // Renders a single expense item in the FlatList
   const renderExpense = ({ item }) => (
-    <View style={styles.expenseRow}>
-    <View style={{ flex: 1 }}>
-      <Text style={styles.expenseAmount}>
-        ${Number(item.amount).toFixed(2)}
-      </Text>
+    <TouchableOpacity style={styles.expenseRow} onPress={() => openEditModal(item)}>
+        <View style={{ flex: 1 }}>
+        <Text style={styles.expenseAmount}>
+            ${Number(item.amount).toFixed(2)}
+        </Text>
 
-      <Text style={styles.expenseCategory}>{item.category}</Text>
+        <Text style={styles.expenseCategory}>{item.category}</Text>
 
-      {item.note ? (
-        <Text style={styles.expenseNote}>{item.note}</Text>
-      ) : null}
+        {item.note ? (
+            <Text style={styles.expenseNote}>{item.note}</Text>
+        ) : null}
 
-      {item.date ? (
-        <Text style={styles.expenseDate}>{formatDate(item.date)}</Text>
-      ) : null}
-    </View>
+        {item.date ? (
+            <Text style={styles.expenseDate}>{formatDate(item.date)}</Text>
+        ) : null}
+        </View>
 
-    <TouchableOpacity onPress={() => deleteExpense(item.id)}>
-      <Text style={styles.delete}>✕</Text>
+        <TouchableOpacity onPress={() => deleteExpense(item.id)}>
+        <Text style={styles.delete}>✕</Text>
+        </TouchableOpacity>
     </TouchableOpacity>
-  </View>
   );
 
   // function to filter by week or month
@@ -139,6 +165,14 @@ export default function ExpenseScreen() {
     acc[item.category] += item.amount;
     return acc;
   }, {});
+
+  const openEditModal = (item) => {
+    setEditingItem(item);
+    setEditAmount(String(item.amount));
+    setEditCategory(item.category);
+    setEditNote(item.note || '');
+    setEditModalVisible(true);
+  };
 
   useEffect(() => {
     async function setup() {
@@ -248,6 +282,54 @@ export default function ExpenseScreen() {
             </Text>
         ))}
       </View>
+
+    {editModalVisible && (
+        <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+
+            <Text style={styles.modalTitle}>Edit Expense</Text>
+
+            <TextInput
+                style={styles.input}
+                placeholder="Amount"
+                placeholderTextColor="#9ca3af"
+                keyboardType="numeric"
+                value={editAmount}
+                onChangeText={setEditAmount}
+            />
+
+            <TextInput
+                style={styles.input}
+                placeholder="Category"
+                placeholderTextColor="#9ca3af"
+                value={editCategory}
+                onChangeText={setEditCategory}
+            />
+
+            <TextInput
+                style={styles.input}
+                placeholder="Note (optional)"
+                placeholderTextColor="#9ca3af"
+                value={editNote}
+                onChangeText={setEditNote}
+            />
+
+            <View style={styles.modalButtons}>
+                <TouchableOpacity style={styles.saveBtn} onPress={updateExpense}>
+                <Text style={styles.saveBtnText}>Save</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setEditModalVisible(false)}
+                >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+                </TouchableOpacity>
+            </View>
+
+            </View>
+        </View>
+    )}
 
       <Text style={styles.footer}>
         Enter your expenses and they’ll be saved locally with SQLite.
@@ -381,6 +463,65 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     marginLeft: 4,
   },
+  modalOverlay: {
+  position: 'absolute',
+  top: 0, left: 0, right: 0, bottom: 0,
+  backgroundColor: 'rgba(0,0,0,0.6)',
+  justifyContent: 'center',
+  alignItems: 'center',
+},
+
+modalCard: {
+  width: '85%',
+  backgroundColor: '#1f2937',
+  padding: 16,
+  borderRadius: 12,
+  borderWidth: 1,
+  borderColor: '#374151',
+},
+
+modalTitle: {
+  color: '#fff',
+  fontSize: 18,
+  fontWeight: '700',
+  marginBottom: 12,
+},
+
+modalButtons: {
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  marginTop: 16,
+},
+
+saveBtn: {
+  flex: 1,
+  backgroundColor: '#22c55e',
+  paddingVertical: 10,
+  borderRadius: 8,
+  alignItems: 'center',
+  marginRight: 6,
+},
+
+saveBtnText: {
+  color: '#fff',
+  fontSize: 16,
+  fontWeight: '600',
+},
+
+cancelBtn: {
+  flex: 1,
+  backgroundColor: '#ef4444',
+  paddingVertical: 10,
+  borderRadius: 8,
+  alignItems: 'center',
+  marginLeft: 6,
+},
+
+cancelBtnText: {
+  color: '#fff',
+  fontSize: 16,
+  fontWeight: '600',
+},
   footer: {
     textAlign: 'center',
     color: '#6b7280',
